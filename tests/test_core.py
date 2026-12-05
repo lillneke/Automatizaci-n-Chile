@@ -20,7 +20,7 @@ from pydantic import ValidationError
 import anthropic_client
 from anthropic_client import MissingAPIKeyError, PromptTooLargeError, ask_claude, extract_text
 from api import callbacks, server
-from api.idempotency import InMemoryTTLStore
+from api.idempotency import InMemoryTTLStore, dedup_key
 from api.tenants import TenantConfig, TenantsFile, load_tenants
 from structured_logging import get_logger
 
@@ -129,14 +129,15 @@ class Receiver:
 
     def __init__(self) -> None:
         self.requests: list[httpx.Request] = []
-        self.script: list[int | Exception] = []
+        self.script: list[int | tuple[int, dict[str, str]] | Exception] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         step = self.script.pop(0) if self.script else 200
         if isinstance(step, Exception):
             raise step
-        return httpx.Response(step, request=request)
+        status, headers = step if isinstance(step, tuple) else (step, {})
+        return httpx.Response(status, headers=headers, request=request)
 
 
 @pytest.fixture
@@ -637,6 +638,7 @@ def test_result_is_delivered_to_callback_url_with_a_verifiable_signature(
     assert json.loads(request.content) == {
         "event_id": "evt-1",
         "tenant_id": "internal",
+        "source": "make",
         "status": "ok",
         "text": FAKE_RESULT["text"],
         "usage": FAKE_RESULT["usage"],
@@ -894,6 +896,33 @@ def test_ecosystem_manifest_matches_the_code() -> None:
         (method, route.path) for route in server.app.routes if isinstance(route, APIRoute) for method in route.methods
     }
     assert declared == implemented
+
+
+def test_callback_retry_after_is_honored_on_429_and_503_with_a_20s_cap(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, sleeps: list[float]
+) -> None:
+    date = formatdate(time.time() + 8, usegmt=True)
+    receiver.script = [(429, {"Retry-After": "5"}), (503, {"Retry-After": date}), 200]
+    client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    assert sleeps[0] == 5.0
+    assert 6.0 < sleeps[1] <= 8.0
+
+
+def test_callback_retry_after_is_capped_and_ignored_when_unreadable_or_not_429_503(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, sleeps: list[float]
+) -> None:
+    receiver.script = [(429, {"Retry-After": "999"}), (500, {"Retry-After": "15"}), 200]
+    client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    assert sleeps == [20.0, 2.0]
+    receiver.script = [(503, {"Retry-After": "pronto"}), 200]
+    sleeps.clear()
+    client.post("/webhooks/ingest", headers=AUTH, json={**CALLBACK_EVENT, "event_id": "evt-2"})
+    assert sleeps == [1.0]
+
+
+def test_dedup_key_includes_source() -> None:
+    assert dedup_key("internal", "make", "evt-1") == "internal:make:evt-1"
+    assert dedup_key("internal", "whatsapp", "evt-1") != dedup_key("internal", "make", "evt-1")
 
 
 def test_ecosystem_manifest_describes_the_signed_callback() -> None:

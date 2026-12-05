@@ -31,7 +31,7 @@ from api.callbacks import (
     ensure_secure_callback_url,
     resolve_callback_url,
 )
-from api.idempotency import IdempotencyStore, InMemoryTTLStore
+from api.idempotency import IdempotencyStore, InMemoryTTLStore, dedup_key
 from api.tenants import TenantConfig, TenantId, load_tenants
 from structured_logging import get_logger, log_event
 
@@ -88,6 +88,7 @@ class CallbackPayload(BaseModel):
 
     event_id: str
     tenant_id: str
+    source: str
     status: Literal["ok"] = "ok"
     text: str
     usage: UsageMetrics
@@ -229,6 +230,7 @@ def _deliver_result(event: IngestRequest, result: dict[str, Any], url: HttpUrl) 
     payload = CallbackPayload(
         event_id=event.event_id,
         tenant_id=event.tenant_id,
+        source=event.source,
         text=result["text"],
         usage=result["usage"],
         latency_ms=result["latency_ms"],
@@ -360,7 +362,7 @@ async def ingest(event: IngestRequest, background_tasks: BackgroundTasks) -> Ing
     llamadas a ``/run`` pueden saturar.
     """
     tenant = get_active_tenant(event.tenant_id)
-    key = f"{event.tenant_id}:{event.source}:{event.event_id}"
+    key = dedup_key(event.tenant_id, event.source, event.event_id)
     context = {"tenant_id": event.tenant_id, "source": event.source, "event_id": event.event_id}
     if not idempotency_store.claim(key):
         log_event(logger, "webhook_duplicate", **context)
