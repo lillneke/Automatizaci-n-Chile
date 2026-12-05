@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "tenants": {
+    "internal": {
+      "name": "Interno (Automatización-Chile)",
+      "system_prompt": "Eres el asistente interno de Automatización-Chile. Responde en español de Chile, de forma clara, concisa y accionable. Si no tienes información suficiente, dilo explícitamente en lugar de inventar datos.",
+      "default_tier": "balanced",
+      "max_tokens": 1024,
+      "active": true
+    },
+    "demo_pyme_cl": {
+      "name": "Plantilla PyME Chile (copiar para nuevos clientes)",
+      "system_prompt": "Eres el asistente virtual de una PyME chilena. Atiende en español de Chile con un tono cordial y profesional, con respuestas breves y precisas. No inventes precios, plazos ni políticas: si no tienes el dato, ofrece derivar la consulta a una persona del equipo. Nunca pidas ni repitas datos sensibles (contraseñas, números de tarjeta).",
+      "default_tier": "fast",
+      "max_tokens": 512,
+      "active": true
+    }
+  }
+}
