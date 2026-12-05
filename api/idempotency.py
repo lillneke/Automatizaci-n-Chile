@@ -10,6 +10,11 @@ DEFAULT_TTL_SECONDS = 24 * 60 * 60
 DEFAULT_MAX_ENTRIES = 100_000
 
 
+def dedup_key(tenant_id: str, source: str, event_id: str) -> str:
+    """Clave de deduplicación ``tenant_id:source:event_id``."""
+    return f"{tenant_id}:{source}:{event_id}"
+
+
 class IdempotencyStore(Protocol):
     """Contrato mínimo. Con Redis: ``claim`` = ``SET key 1 NX EX ttl``; ``release`` = ``DEL key``."""
 

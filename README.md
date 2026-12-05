@@ -69,7 +69,7 @@ curl -s localhost:8000/webhooks/ingest -H "X-API-KEY: $JARVIS_SECRET" -H "Conten
 ```
 
 - **Solo `https`:** una URL `http` (u otro esquema) se rechaza con `422` antes de aceptar el evento. Para pruebas locales exporta `ALLOW_INSECURE_CALLBACKS=true` (solo ese valor lo habilita y solo relaja `http`). Las redirecciones no se siguen.
-- **Cuerpo:** al terminar el LLM se hace un `POST` JSON con `{"event_id", "tenant_id", "status": "ok", "text", "usage", "latency_ms"}`.
+- **Cuerpo:** al terminar el LLM se hace un `POST` JSON con `{"event_id", "tenant_id", "source", "status": "ok", "text", "usage", "latency_ms"}`.
 - **Firma:** el header `X-JARVIS-SIGNATURE` es el HMAC-SHA256 hexadecimal de los bytes exactos del cuerpo, con `JARVIS_SECRET` como clave. Verifícala antes de confiar en el mensaje:
 
 ```python
@@ -82,7 +82,7 @@ def firma_valida(cuerpo: bytes, cabecera: str, secreto: str) -> bool:
     return hmac.compare_digest(esperada, cabecera)
 ```
 
-- **Entrega:** `httpx` con timeout explícito (5 s de conexión, 10 s en el resto) y hasta 3 intentos con backoff exponencial + jitter ante errores de red, `408`, `429` y `5xx`. Cualquier otra respuesta no `2xx` (p. ej. `400` o una redirección) falla sin reintentar. La semántica es *at-least-once*: deduplica por `event_id` en el receptor.
+- **Entrega:** `httpx` con timeout explícito (5 s de conexión, 10 s en el resto) y hasta 3 intentos con backoff exponencial + jitter ante errores de red, `408`, `429` y `5xx`; en `429`/`503` respeta `Retry-After` (segundos o fecha HTTP, tope 20 s). Cualquier otra respuesta no `2xx` (p. ej. `400` o una redirección) falla sin reintentar. La semántica es *at-least-once*: deduplica por `event_id` (con `source`) en el receptor.
 - **Alcance del control SSRF:** solo por esquema; no se bloquean hosts privados ni `localhost` (restríngelo a nivel de red si lo necesitas). Los logs incluyen únicamente el host del callback, nunca la URL completa.
 
 ## Resiliencia y DLQ
