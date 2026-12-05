@@ -1,8 +1,9 @@
 """Capa central de producción para Anthropic (Claude).
 
 Toda llamada a Claude del repositorio pasa por :func:`ask_claude`: enrutamiento
-por tier, Prompt Caching, reintentos con backoff, timeouts explícitos y un log
-JSON FinOps por llamada (sin prompts ni secretos).
+por tier, Prompt Caching, reintentos con backoff + jitter ante fallos transitorios
+(429, 5xx y 529 Overloaded), timeouts explícitos y un log JSON FinOps por llamada
+(sin prompts ni secretos).
 
 Prueba de humo (consume tokens reales, requiere ``ANTHROPIC_API_KEY``)::
 
@@ -17,6 +18,8 @@ import os
 import random
 import sys
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -49,7 +52,9 @@ MAX_ATTEMPTS = 3
 BACKOFF_BASE_SECONDS = 1.0
 BACKOFF_MAX_SECONDS = 20.0
 REQUEST_TIMEOUT = anthropic.Timeout(60.0, connect=5.0)
-RETRYABLE_ERRORS = (anthropic.RateLimitError, anthropic.APIConnectionError)  # APIConnectionError incluye timeouts
+# APIConnectionError incluye timeouts; InternalServerError agrupa los 5xx del SDK.
+RETRYABLE_ERRORS = (anthropic.RateLimitError, anthropic.APIConnectionError, anthropic.InternalServerError)
+RETRYABLE_STATUS_CODES = frozenset({429, 500, 502, 503, 504, 529})  # 529 = Overloaded de Anthropic
 
 _NO_USAGE = {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
 
@@ -133,17 +138,39 @@ def _build_request(params: AskParams, model: str) -> dict[str, Any]:
     return request
 
 
+def _is_retryable(error: Exception) -> bool:
+    """Fallo transitorio: red/timeouts, 429 y 5xx (incluido 529); cualquier ``APIStatusError`` con esos códigos."""
+    if isinstance(error, RETRYABLE_ERRORS):
+        return True
+    return isinstance(error, anthropic.APIStatusError) and error.status_code in RETRYABLE_STATUS_CODES
+
+
+def _retry_after_seconds(error: Exception) -> float | None:
+    """Espera pedida por ``Retry-After`` (segundos o fecha HTTP); ``None`` si falta o es ilegible."""
+    response = getattr(error, "response", None)
+    value = response.headers.get("retry-after") if response is not None else None
+    if not value:
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        pass
+    try:
+        retry_at = parsedate_to_datetime(value)
+    except (TypeError, ValueError):
+        return None
+    if retry_at.tzinfo is None:
+        retry_at = retry_at.replace(tzinfo=timezone.utc)
+    return (retry_at - datetime.now(timezone.utc)).total_seconds()
+
+
 def _backoff_seconds(attempt: int, error: Exception) -> float:
-    """Espera exponencial con jitter; respeta ``retry-after`` si el proveedor lo envía."""
+    """Espera exponencial con jitter; respeta ``Retry-After``, acotado para no bloquear al worker."""
     delay = min(BACKOFF_BASE_SECONDS * 2 ** (attempt - 1), BACKOFF_MAX_SECONDS)
     delay += random.uniform(0, delay / 2)
-    response = getattr(error, "response", None)
-    retry_after = response.headers.get("retry-after") if response is not None else None
-    if retry_after:
-        try:
-            delay = max(delay, min(float(retry_after), BACKOFF_MAX_SECONDS))
-        except ValueError:
-            pass
+    retry_after = _retry_after_seconds(error)
+    if retry_after is not None:
+        delay = max(delay, min(retry_after, BACKOFF_MAX_SECONDS))
     return delay
 
 
@@ -173,8 +200,10 @@ def ask_claude(
 
     ``tier``: ``fast`` (Haiku, input < 100K tokens), ``balanced`` (Sonnet, por
     defecto) o ``complex`` (Opus). Con ``system`` y ``use_cache`` el system
-    prompt se envía con ``cache_control`` efímero. Reintenta ``RateLimitError`` y
-    ``APIConnectionError`` con backoff exponencial (máx. 3 intentos) y registra
+    prompt se envía con ``cache_control`` efímero. Reintenta con backoff
+    exponencial + jitter (máx. 3 intentos, respetando ``Retry-After``) los
+    ``RateLimitError``, ``APIConnectionError``/timeouts, ``InternalServerError``
+    y cualquier ``APIStatusError`` 429/500/502/503/504/529 (Overloaded); registra
     un log JSON FinOps por llamada.
     """
     params = AskParams(
@@ -192,8 +221,8 @@ def ask_claude(
             try:
                 response = client.messages.create(**request)
                 break
-            except RETRYABLE_ERRORS as error:
-                if attempts == MAX_ATTEMPTS:
+            except anthropic.APIError as error:
+                if attempts == MAX_ATTEMPTS or not _is_retryable(error):
                     raise
                 time.sleep(_backoff_seconds(attempts, error))
     except Exception as error:

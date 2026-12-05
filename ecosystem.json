@@ -11,7 +11,17 @@
   "endpoints": [
     { "path": "/health", "method": "GET", "auth": "X-API-KEY" },
     { "path": "/run", "method": "POST", "auth": "X-API-KEY" },
-    { "path": "/webhooks/ingest", "method": "POST", "auth": "X-API-KEY" }
+    {
+      "path": "/webhooks/ingest",
+      "method": "POST",
+      "auth": "X-API-KEY",
+      "callback": {
+        "field": "callback_url",
+        "default_env": "DEFAULT_CALLBACK_WEBHOOK",
+        "scheme": "https",
+        "signature": { "header": "X-JARVIS-SIGNATURE", "algorithm": "HMAC-SHA256", "key_env": "JARVIS_SECRET" }
+      }
+    }
   ],
   "orchestrator": {
     "current": "make_core",
