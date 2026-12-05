@@ -2,7 +2,9 @@
 
 Todas las rutas exigen ``X-API-KEY`` (comparada con ``JARVIS_SECRET``). Los
 webhooks responden de inmediato y delegan el LLM a ``BackgroundTasks``, con
-idempotencia por ``tenant_id:source:event_id``.
+idempotencia por ``tenant_id:source:event_id``. El resultado se entrega firmado
+(``X-JARVIS-SIGNATURE``) al ``callback_url`` del evento o a ``DEFAULT_CALLBACK_WEBHOOK``;
+si el LLM o la entrega fallan definitivamente se emite el log ``dlq_failed_job``.
 
 Local (desde la raíz del repo): ``uvicorn api.server:app --reload``
 """
@@ -14,14 +16,21 @@ import os
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Security
 from fastapi.security import APIKeyHeader
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, field_validator
 
 from anthropic_client import MissingAPIKeyError, PromptTooLargeError, Tier, ask_claude
+from api.callbacks import (
+    DeliveryResult,
+    default_callback_url,
+    deliver_callback,
+    ensure_secure_callback_url,
+    resolve_callback_url,
+)
 from api.idempotency import IdempotencyStore, InMemoryTTLStore
 from api.tenants import TenantConfig, TenantId, load_tenants
 from structured_logging import get_logger, log_event
@@ -74,8 +83,22 @@ class RunResponse(BaseModel):
     latency_ms: int
 
 
+class CallbackPayload(BaseModel):
+    """Cuerpo JSON que se entrega (firmado) al ``callback_url`` cuando el LLM termina."""
+
+    event_id: str
+    tenant_id: str
+    status: Literal["ok"] = "ok"
+    text: str
+    usage: UsageMetrics
+    latency_ms: int
+
+
 class IngestRequest(BaseModel):
-    """Sobre de ``POST /webhooks/ingest`` (WhatsApp Cloud API, Mercado Pago o Make)."""
+    """Sobre de ``POST /webhooks/ingest`` (WhatsApp Cloud API, Mercado Pago o Make).
+
+    ``callback_url`` (opcional, ``https``) recibe el resultado; sin él se usa ``DEFAULT_CALLBACK_WEBHOOK``.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -83,6 +106,12 @@ class IngestRequest(BaseModel):
     tenant_id: TenantId
     source: Source
     payload: dict[str, Any]
+    callback_url: HttpUrl | None = None
+
+    @field_validator("callback_url")
+    @classmethod
+    def _callback_url_is_secure(cls, value: HttpUrl | None) -> HttpUrl | None:
+        return None if value is None else ensure_secure_callback_url(value)
 
 
 class IngestResponse(BaseModel):
@@ -126,6 +155,15 @@ async def lifespan(_: FastAPI) -> AsyncIterator[None]:
             level=logging.WARNING,
             detail="JARVIS_SECRET no está configurado: todas las peticiones recibirán 401",
         )
+    try:
+        default_callback_url()
+    except ValueError:  # nunca se registra el valor: la URL puede llevar un token
+        log_event(
+            logger,
+            "startup_warning",
+            level=logging.WARNING,
+            detail="DEFAULT_CALLBACK_WEBHOOK inválida o no https: los eventos sin callback_url irán a dlq_failed_job",
+        )
     log_event(logger, "startup", version=APP_VERSION, tenants=len(tenants.tenants))
     yield
 
@@ -168,13 +206,50 @@ def build_event_prompt(source: str, payload: dict[str, Any]) -> str:
     )
 
 
-def process_event(event: IngestRequest, tenant: TenantConfig, key: str) -> None:
-    """Tarea en segundo plano: consulta al LLM y registra el resultado; nunca propaga excepciones.
+def _dead_letter(key: str, context: dict[str, str], stage: Literal["llm", "callback"], **details: Any) -> None:
+    """Emite ``dlq_failed_job`` (auditoría y reintento manual) y libera la clave de idempotencia.
 
-    Si falla, libera la clave de idempotencia para que el reintento del emisor se procese.
+    Liberar la clave permite que el reenvío del emisor se procese en vez de descartarse como duplicado.
+    """
+    log_event(logger, "dlq_failed_job", level=logging.ERROR, **context, stage=stage, **details)
+    try:
+        idempotency_store.release(key)
+    except Exception as release_error:
+        log_event(
+            logger,
+            "idempotency_release_failed",
+            level=logging.ERROR,
+            **context,
+            error=type(release_error).__name__,
+        )
+
+
+def _deliver_result(event: IngestRequest, result: dict[str, Any], url: HttpUrl) -> DeliveryResult:
+    """Entrega el resultado del LLM al callback, firmado con ``JARVIS_SECRET``."""
+    payload = CallbackPayload(
+        event_id=event.event_id,
+        tenant_id=event.tenant_id,
+        text=result["text"],
+        usage=result["usage"],
+        latency_ms=result["latency_ms"],
+    )
+    return deliver_callback(url, payload.model_dump_json().encode("utf-8"), os.getenv("JARVIS_SECRET", ""))
+
+
+def process_event(event: IngestRequest, tenant: TenantConfig, key: str) -> None:
+    """Tarea en segundo plano: consulta al LLM, entrega el resultado y registra el desenlace.
+
+    Nunca propaga excepciones. Si el LLM o la entrega del callback fallan definitivamente emite
+    ``dlq_failed_job`` y libera la clave de idempotencia para que el reintento del emisor se procese.
+    Sin ``callback_url`` ni ``DEFAULT_CALLBACK_WEBHOOK`` el resultado solo se registra.
     """
     started = time.perf_counter()
     context = {"tenant_id": event.tenant_id, "source": event.source, "event_id": event.event_id}
+    try:
+        callback_url = resolve_callback_url(event.callback_url)
+    except ValueError:  # DEFAULT_CALLBACK_WEBHOOK inválida o insegura: no se gasta el LLM
+        _dead_letter(key, context, "callback", error="InvalidCallbackURL")
+        return
     try:
         result = ask_claude(
             prompt=build_event_prompt(event.source, event.payload),
@@ -192,16 +267,9 @@ def process_event(event: IngestRequest, tenant: TenantConfig, key: str) -> None:
             error=type(error).__name__,
             latency_ms=round((time.perf_counter() - started) * 1000),
         )
-        try:
-            idempotency_store.release(key)
-        except Exception as release_error:
-            log_event(
-                logger,
-                "idempotency_release_failed",
-                level=logging.ERROR,
-                **context,
-                error=type(release_error).__name__,
-            )
+        _dead_letter(
+            key, context, "llm", error=type(error).__name__, http_status=getattr(error, "status_code", None)
+        )
         return
     log_event(
         logger,
@@ -210,6 +278,32 @@ def process_event(event: IngestRequest, tenant: TenantConfig, key: str) -> None:
         model=result["model"],
         latency_ms=round((time.perf_counter() - started) * 1000),
     )
+    if callback_url is None:
+        return
+    try:
+        delivery = _deliver_result(event, result, callback_url)
+    except Exception as error:  # p. ej. un resultado mal formado: tampoco debe matar la tarea
+        delivery = DeliveryResult(delivered=False, attempts=0, error=type(error).__name__)
+    # solo el host: la URL completa puede llevar un token
+    if delivery.delivered:
+        log_event(
+            logger,
+            "callback_delivered",
+            **context,
+            callback_host=callback_url.host,
+            attempts=delivery.attempts,
+            http_status=delivery.http_status,
+        )
+    else:
+        _dead_letter(
+            key,
+            context,
+            "callback",
+            callback_host=callback_url.host,
+            attempts=delivery.attempts,
+            http_status=delivery.http_status,
+            error=delivery.error,
+        )
 
 
 @app.get("/health", dependencies=[Depends(verify_api_key)])
@@ -261,7 +355,9 @@ def run(body: RunRequest) -> RunResponse:
 async def ingest(event: IngestRequest, background_tasks: BackgroundTasks) -> IngestResponse:
     """Acusa recibo al instante (200) y procesa el LLM en segundo plano; descarta duplicados.
 
-    Es ``async`` para no depender del threadpool, que las llamadas a ``/run`` pueden saturar.
+    El resultado se entrega firmado a ``callback_url`` (o ``DEFAULT_CALLBACK_WEBHOOK``); una URL
+    no ``https`` se rechaza con 422. Es ``async`` para no depender del threadpool, que las
+    llamadas a ``/run`` pueden saturar.
     """
     tenant = get_active_tenant(event.tenant_id)
     key = f"{event.tenant_id}:{event.source}:{event.event_id}"

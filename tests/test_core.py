@@ -1,7 +1,11 @@
 """Pruebas offline: ningún test llama a Anthropic (el cliente real queda bloqueado)."""
 
+import hashlib
+import hmac
 import json
 import sys
+import time
+from email.utils import formatdate
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -15,18 +19,21 @@ from pydantic import ValidationError
 
 import anthropic_client
 from anthropic_client import MissingAPIKeyError, PromptTooLargeError, ask_claude, extract_text
-from api import server
+from api import callbacks, server
 from api.idempotency import InMemoryTTLStore
 from api.tenants import TenantConfig, TenantsFile, load_tenants
 from structured_logging import get_logger
 
 ROOT = Path(__file__).resolve().parent.parent
 REAL_GET_CLIENT = anthropic_client._get_client  # antes de que el fixture lo bloquee
+REAL_CALLBACK_CLIENT = callbacks._callback_client  # idem
 API_KEY = "clave-de-prueba"
 AUTH = {"X-API-KEY": API_KEY}
 REQUEST = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
 RUN_BODY = {"tenant_id": "internal", "prompt": "hola"}
 EVENT = {"event_id": "evt-1", "tenant_id": "internal", "source": "make", "payload": {"texto": "hola"}}
+CALLBACK_URL = "https://hooks.example.com/jarvis?token=TOKEN-SECRETO"
+CALLBACK_EVENT = {**EVENT, "callback_url": CALLBACK_URL}
 FAKE_RESULT = {
     "text": "Hola desde Claude",
     "model": "claude-sonnet-5-5",
@@ -79,10 +86,12 @@ def log_entries(capsys: pytest.CaptureFixture[str]) -> list[dict]:
 
 @pytest.fixture(autouse=True)
 def hermetic_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Sin claves reales, sin overrides de modelo, store limpio y cliente Anthropic bloqueado."""
+    """Sin claves reales, sin overrides de modelo ni de callbacks, store limpio y red de salida bloqueada."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     for variable in anthropic_client.MODEL_ENV_VARS.values():
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.delenv("DEFAULT_CALLBACK_WEBHOOK", raising=False)
+    monkeypatch.delenv("ALLOW_INSECURE_CALLBACKS", raising=False)
     monkeypatch.setenv("JARVIS_SECRET", API_KEY)
     monkeypatch.setenv("LOG_LEVEL", "INFO")
     get_logger(anthropic_client.logger.name)  # re-aplica LOG_LEVEL aunque exista un .env local
@@ -90,6 +99,8 @@ def hermetic_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(server, "idempotency_store", InMemoryTTLStore())
     blocked = MagicMock(side_effect=AssertionError("llamada real a Anthropic bloqueada"))
     monkeypatch.setattr(anthropic_client, "_get_client", blocked)
+    blocked_callbacks = MagicMock(side_effect=AssertionError("entrega real de callback bloqueada"))
+    monkeypatch.setattr(callbacks, "_callback_client", blocked_callbacks)
 
 
 @pytest.fixture
@@ -103,11 +114,41 @@ def fake_client(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 
 @pytest.fixture
 def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Evita esperas reales en los reintentos y elimina el jitter; devuelve las esperas pedidas."""
+    """Evita esperas reales en los reintentos (LLM y callbacks) y elimina el jitter; devuelve las esperas pedidas.
+
+    Parchea los módulos globales ``time`` y ``random``, por eso también rige para ``api.callbacks``.
+    """
     recorded: list[float] = []
     monkeypatch.setattr(anthropic_client.time, "sleep", recorded.append)
     monkeypatch.setattr(anthropic_client.random, "uniform", lambda low, high: 0.0)
     return recorded
+
+
+class Receiver:
+    """Destino simulado del callback: registra las peticiones y responde según un guion (estado HTTP o excepción)."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+        self.script: list[int | Exception] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        step = self.script.pop(0) if self.script else 200
+        if isinstance(step, Exception):
+            raise step
+        return httpx.Response(step, request=request)
+
+
+@pytest.fixture
+def receiver(monkeypatch: pytest.MonkeyPatch, sleeps: list[float]) -> Receiver:
+    """Receptor de callbacks sobre ``httpx.MockTransport``: sin red real y sin esperas entre intentos."""
+    destination = Receiver()
+
+    def mock_client() -> httpx.Client:
+        return httpx.Client(transport=httpx.MockTransport(destination), timeout=callbacks.CALLBACK_TIMEOUT)
+
+    monkeypatch.setattr(callbacks, "_callback_client", mock_client)
+    return destination
 
 
 @pytest.fixture
@@ -330,6 +371,70 @@ def test_non_transient_errors_are_not_retried(fake_client: MagicMock, sleeps: li
     assert sleeps == []
 
 
+RETRYABLE_STATUS_ERRORS = [
+    *((anthropic.APIStatusError, status) for status in (429, 500, 502, 503, 504, 529)),
+    (anthropic.OverloadedError, 529),
+    (anthropic.InternalServerError, 500),
+    (anthropic.ServiceUnavailableError, 503),
+    (anthropic.GatewayTimeoutError, 504),
+]
+
+
+@pytest.mark.parametrize(("error_class", "status"), RETRYABLE_STATUS_ERRORS)
+def test_retries_5xx_and_overloaded_529(
+    fake_client: MagicMock, sleeps: list[float], error_class: type[anthropic.APIStatusError], status: int
+) -> None:
+    fake_client.messages.create.side_effect = [status_error(error_class, status), make_message(text_block("ok"))]
+    assert ask_claude("hola")["text"] == "ok"
+    assert fake_client.messages.create.call_count == 2
+    assert sleeps == [1.0]
+
+
+def test_persistent_529_backs_off_exponentially_then_gives_up_and_logs_it(
+    fake_client: MagicMock, sleeps: list[float], capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_client.messages.create.side_effect = [status_error(anthropic.OverloadedError, 529)] * 3
+    with pytest.raises(anthropic.OverloadedError):
+        ask_claude("hola", tenant_id="pyme_a")
+    assert fake_client.messages.create.call_count == 3
+    assert sleeps == [1.0, 2.0]
+    (entry,) = log_entries(capsys)
+    assert (entry["status"], entry["attempts"], entry["http_status"], entry["tenant_id"]) == ("error", 3, 529, "pyme_a")
+
+
+def test_retry_after_is_honored_on_529(fake_client: MagicMock, sleeps: list[float]) -> None:
+    overloaded = status_error(anthropic.OverloadedError, 529, {"retry-after": "9"})
+    fake_client.messages.create.side_effect = [overloaded, make_message(text_block("ok"))]
+    ask_claude("hola")
+    assert sleeps == [9.0]
+
+
+def test_retry_after_accepts_http_dates(fake_client: MagicMock, sleeps: list[float]) -> None:
+    retry_at = formatdate(time.time() + 10, usegmt=True)
+    fake_client.messages.create.side_effect = [rate_limit_error(retry_after=retry_at), make_message(text_block("ok"))]
+    ask_claude("hola")
+    (delay,) = sleeps
+    assert 8 < delay <= 10
+
+
+def test_unreadable_retry_after_falls_back_to_exponential_backoff(fake_client: MagicMock, sleeps: list[float]) -> None:
+    overloaded = status_error(anthropic.OverloadedError, 529, {"retry-after": "pronto"})
+    fake_client.messages.create.side_effect = [overloaded, make_message(text_block("ok"))]
+    ask_claude("hola")
+    assert sleeps == [1.0]
+
+
+@pytest.mark.parametrize("status", [400, 404, 413])
+def test_status_errors_outside_the_retry_set_are_not_retried(
+    fake_client: MagicMock, sleeps: list[float], status: int
+) -> None:
+    fake_client.messages.create.side_effect = status_error(anthropic.APIStatusError, status)
+    with pytest.raises(anthropic.APIStatusError):
+        ask_claude("hola")
+    assert fake_client.messages.create.call_count == 1
+    assert sleeps == []
+
+
 # --- seguridad de la API ---
 
 PROTECTED_ROUTES = [
@@ -512,6 +617,244 @@ def test_event_prompt_is_bounded_and_the_payload_cannot_break_out_of_its_tag() -
     assert len(huge) < server.MAX_PAYLOAD_PROMPT_CHARS + 1_000
 
 
+# --- callback_url, firma y DLQ ---
+
+
+def parsed_logs(out: str) -> list[dict]:
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def test_result_is_delivered_to_callback_url_with_a_verifiable_signature(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, capsys: pytest.CaptureFixture[str]
+) -> None:
+    response = client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    assert response.json() == {"accepted": True, "event_id": "evt-1"}
+    (request,) = receiver.requests
+    assert (request.method, str(request.url)) == ("POST", CALLBACK_URL)
+    assert request.headers["content-type"] == "application/json"
+    expected_signature = hmac.new(API_KEY.encode(), request.content, hashlib.sha256).hexdigest()
+    assert hmac.compare_digest(request.headers["X-JARVIS-SIGNATURE"], expected_signature)
+    assert json.loads(request.content) == {
+        "event_id": "evt-1",
+        "tenant_id": "internal",
+        "status": "ok",
+        "text": FAKE_RESULT["text"],
+        "usage": FAKE_RESULT["usage"],
+        "latency_ms": FAKE_RESULT["latency_ms"],
+    }
+    out = capsys.readouterr().out
+    (delivered,) = [entry for entry in parsed_logs(out) if entry["event"] == "callback_delivered"]
+    assert (delivered["tenant_id"], delivered["event_id"]) == ("internal", "evt-1")
+    assert (delivered["attempts"], delivered["http_status"]) == (1, 200)
+    assert delivered["callback_host"] == "hooks.example.com"
+    assert "dlq_failed_job" not in out
+    assert "TOKEN-SECRETO" not in out and FAKE_RESULT["text"] not in out
+
+
+def test_duplicate_events_do_not_trigger_a_second_callback(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver
+) -> None:
+    client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    duplicate = client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    assert duplicate.json()["duplicate"] is True
+    assert len(receiver.requests) == 1
+
+
+def test_callback_falls_back_to_the_default_webhook_and_an_explicit_url_wins(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DEFAULT_CALLBACK_WEBHOOK", "https://default.example.com/hook")
+    client.post("/webhooks/ingest", headers=AUTH, json=EVENT)
+    client.post("/webhooks/ingest", headers=AUTH, json={**CALLBACK_EVENT, "event_id": "evt-2"})
+    assert [request.url.host for request in receiver.requests] == ["default.example.com", "hooks.example.com"]
+    assert all("X-JARVIS-SIGNATURE" in request.headers for request in receiver.requests)
+
+
+@pytest.mark.parametrize("override", [{}, {"callback_url": None}], ids=["absent", "null"])
+def test_no_callback_is_sent_without_callback_url_or_default_webhook(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, override: dict
+) -> None:
+    assert client.post("/webhooks/ingest", headers=AUTH, json={**EVENT, **override}).status_code == 200
+    ask_mock.assert_called_once()
+    assert receiver.requests == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://hooks.example.com/jarvis",
+        "ftp://hooks.example.com/jarvis",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "no-es-una-url",
+        "",
+    ],
+)
+def test_ingest_blocks_insecure_or_invalid_callback_urls(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, url: str
+) -> None:
+    response = client.post("/webhooks/ingest", headers=AUTH, json={**EVENT, "callback_url": url})
+    assert response.status_code == 422
+    ask_mock.assert_not_called()
+    assert receiver.requests == []
+    corrected = client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)  # el rechazo no consume la clave
+    assert corrected.status_code == 200
+    assert "duplicate" not in corrected.json()
+
+
+def test_http_callbacks_are_only_allowed_with_the_local_testing_flag(
+    client: TestClient, ask_mock: MagicMock, receiver: Receiver, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    insecure = {**EVENT, "callback_url": "http://localhost:9000/hook"}
+    for value in ("false", "1", "yes", ""):  # solo "true" lo habilita
+        monkeypatch.setenv("ALLOW_INSECURE_CALLBACKS", value)
+        assert client.post("/webhooks/ingest", headers=AUTH, json=insecure).status_code == 422
+    assert receiver.requests == []
+
+    monkeypatch.setenv("ALLOW_INSECURE_CALLBACKS", "true")
+    assert client.post("/webhooks/ingest", headers=AUTH, json=insecure).status_code == 200
+    (request,) = receiver.requests
+    assert str(request.url) == "http://localhost:9000/hook"
+    other_scheme = {**EVENT, "event_id": "evt-2", "callback_url": "ftp://localhost/hook"}
+    assert client.post("/webhooks/ingest", headers=AUTH, json=other_scheme).status_code == 422
+
+
+def test_callback_delivery_retries_transient_failures_with_the_same_signed_body(
+    client: TestClient,
+    ask_mock: MagicMock,
+    receiver: Receiver,
+    sleeps: list[float],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    receiver.script = [503, httpx.ReadTimeout("lento"), 200]
+    assert client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT).status_code == 200
+    assert len(receiver.requests) == 3
+    assert len({request.content for request in receiver.requests}) == 1
+    assert len({request.headers["X-JARVIS-SIGNATURE"] for request in receiver.requests}) == 1
+    assert sleeps == [1.0, 2.0]
+    entries = parsed_logs(capsys.readouterr().out)
+    (delivered,) = [entry for entry in entries if entry["event"] == "callback_delivered"]
+    assert delivered["attempts"] == 3
+    assert all(entry["event"] != "dlq_failed_job" for entry in entries)
+
+
+@pytest.mark.parametrize(
+    ("script", "attempts", "http_status", "error", "waits"),
+    [
+        ([503, 503, 503], 3, 503, "HTTPStatusError", [1.0, 2.0]),
+        ([httpx.ConnectError("sin ruta")] * 3, 3, None, "ConnectError", [1.0, 2.0]),
+        ([400], 1, 400, "HTTPStatusError", []),
+        ([302], 1, 302, "HTTPStatusError", []),
+    ],
+    ids=["5xx", "network", "4xx", "redirect"],
+)
+def test_failed_callback_delivery_goes_to_the_dlq_and_the_event_can_be_replayed(
+    client: TestClient,
+    ask_mock: MagicMock,
+    receiver: Receiver,
+    sleeps: list[float],
+    capsys: pytest.CaptureFixture[str],
+    script: list[int | Exception],
+    attempts: int,
+    http_status: int | None,
+    error: str,
+    waits: list[float],
+) -> None:
+    receiver.script = list(script)
+    response = client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)
+    assert response.status_code == 200  # el acuse nunca depende del callback
+    out = capsys.readouterr().out
+    (dlq,) = [entry for entry in parsed_logs(out) if entry["event"] == "dlq_failed_job"]
+    assert (dlq["level"], dlq["stage"]) == ("ERROR", "callback")
+    assert (dlq["tenant_id"], dlq["source"], dlq["event_id"]) == ("internal", "make", "evt-1")
+    assert (dlq["attempts"], dlq["http_status"], dlq["error"]) == (attempts, http_status, error)
+    assert dlq["callback_host"] == "hooks.example.com"
+    assert "callback_delivered" not in out
+    assert "TOKEN-SECRETO" not in out and FAKE_RESULT["text"] not in out
+    assert len(receiver.requests) == attempts
+    assert sleeps == waits
+
+    replay = client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT)  # la clave quedó libre
+    assert "duplicate" not in replay.json()
+    assert ask_mock.call_count == 2
+    assert len(receiver.requests) == attempts + 1
+
+
+@pytest.mark.parametrize(
+    ("error", "error_name", "http_status"),
+    [
+        (status_error(anthropic.OverloadedError, 529), "OverloadedError", 529),
+        (RuntimeError("fallo-interno"), "RuntimeError", None),
+    ],
+    ids=["overloaded", "unexpected"],
+)
+def test_llm_failure_goes_to_the_dlq_without_sending_a_callback(
+    client: TestClient,
+    ask_mock: MagicMock,
+    receiver: Receiver,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    error_name: str,
+    http_status: int | None,
+) -> None:
+    ask_mock.side_effect = error
+    assert client.post("/webhooks/ingest", headers=AUTH, json=CALLBACK_EVENT).status_code == 200
+    out = capsys.readouterr().out
+    entries = parsed_logs(out)
+    (dlq,) = [entry for entry in entries if entry["event"] == "dlq_failed_job"]
+    assert (dlq["level"], dlq["stage"]) == ("ERROR", "llm")
+    assert (dlq["tenant_id"], dlq["source"], dlq["event_id"]) == ("internal", "make", "evt-1")
+    assert (dlq["error"], dlq["http_status"]) == (error_name, http_status)
+    assert any(entry["event"] == "webhook_failed" for entry in entries)
+    assert receiver.requests == []
+    for leaked in ("fallo-interno", "error de prueba", "TOKEN-SECRETO"):
+        assert leaked not in out
+
+
+def test_unusable_default_webhook_goes_to_the_dlq_before_spending_the_llm(
+    client: TestClient,
+    ask_mock: MagicMock,
+    receiver: Receiver,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("DEFAULT_CALLBACK_WEBHOOK", "http://default.example.com/hook?token=TOKEN-SECRETO")
+    assert client.post("/webhooks/ingest", headers=AUTH, json=EVENT).status_code == 200
+    ask_mock.assert_not_called()
+    assert receiver.requests == []
+    out = capsys.readouterr().out
+    (dlq,) = [entry for entry in parsed_logs(out) if entry["event"] == "dlq_failed_job"]
+    assert (dlq["stage"], dlq["error"], dlq["event_id"]) == ("callback", "InvalidCallbackURL", "evt-1")
+    assert "TOKEN-SECRETO" not in out
+
+
+def test_startup_warns_about_an_unusable_default_webhook_without_logging_it(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DEFAULT_CALLBACK_WEBHOOK", "http://default.example.com/hook?token=TOKEN-SECRETO")
+    with TestClient(server.app):
+        pass
+    out = capsys.readouterr().out
+    warnings = [entry for entry in parsed_logs(out) if entry["event"] == "startup_warning"]
+    assert any("DEFAULT_CALLBACK_WEBHOOK" in warning["detail"] for warning in warnings)
+    assert "TOKEN-SECRETO" not in out
+
+
+def test_callbacks_are_never_sent_signed_with_an_empty_secret(receiver: Receiver) -> None:
+    url = server.IngestRequest(**CALLBACK_EVENT).callback_url
+    result = callbacks.deliver_callback(url, b"{}", "")
+    assert (result.delivered, result.attempts, result.error) == (False, 0, "MissingSecret")
+    assert receiver.requests == []
+
+
+def test_callback_client_has_explicit_timeouts_and_never_follows_redirects() -> None:
+    with REAL_CALLBACK_CLIENT() as http_client:
+        timeout = http_client.timeout
+        assert timeout == callbacks.CALLBACK_TIMEOUT
+        assert None not in (timeout.connect, timeout.read, timeout.write, timeout.pool)
+        assert http_client.follow_redirects is False
+
+
 # --- store de idempotencia ---
 
 
@@ -551,6 +894,16 @@ def test_ecosystem_manifest_matches_the_code() -> None:
         (method, route.path) for route in server.app.routes if isinstance(route, APIRoute) for method in route.methods
     }
     assert declared == implemented
+
+
+def test_ecosystem_manifest_describes_the_signed_callback() -> None:
+    manifest = json.loads((ROOT / "ecosystem.json").read_text(encoding="utf-8"))
+    ingest = next(endpoint for endpoint in manifest["endpoints"] if endpoint["path"] == "/webhooks/ingest")
+    callback = ingest["callback"]
+    assert callback["field"] in server.IngestRequest.model_fields
+    assert callback["scheme"] == "https"
+    assert callback["signature"]["header"] == callbacks.SIGNATURE_HEADER
+    assert callback["signature"]["key_env"] == "JARVIS_SECRET"
 
 
 def test_startup_fails_fast_when_tenants_file_is_invalid(monkeypatch: pytest.MonkeyPatch) -> None:
