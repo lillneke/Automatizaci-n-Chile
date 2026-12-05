@@ -9,7 +9,8 @@
     "complex": "claude-opus-5-5"
   },
   "endpoints": [
-    { "path": "/health", "method": "GET", "auth": "X-API-KEY" },
+    { "path": "/health", "method": "GET", "auth": "none" },
+    { "path": "/healthz", "method": "GET", "auth": "none" },
     { "path": "/run", "method": "POST", "auth": "X-API-KEY" },
     {
       "path": "/webhooks/ingest",

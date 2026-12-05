@@ -439,7 +439,6 @@ def test_status_errors_outside_the_retry_set_are_not_retried(
 # --- seguridad de la API ---
 
 PROTECTED_ROUTES = [
-    pytest.param("get", "/health", None, id="health"),
     pytest.param("post", "/run", RUN_BODY, id="run"),
     pytest.param("post", "/webhooks/ingest", EVENT, id="ingest"),
 ]
@@ -477,15 +476,23 @@ def test_fails_closed_when_jarvis_secret_is_not_configured(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, headers: dict
 ) -> None:
     monkeypatch.delenv("JARVIS_SECRET")
-    assert client.get("/health", headers=headers).status_code == 401
+    assert client.post("/run", json=RUN_BODY, headers=headers).status_code == 401
 
 
 # --- /health y /run ---
 
 
-def test_health_reports_service_status(client: TestClient) -> None:
-    response = client.get("/health", headers=AUTH)
-    assert response.json() == {"status": "ok", "service": "automatizacion-chile", "version": "1.0.0"}
+@pytest.mark.parametrize("path", ["/health", "/healthz"])
+@pytest.mark.parametrize("headers", [{}, AUTH, {"X-API-KEY": "incorrecta"}])
+def test_health_is_public_and_minimal(client: TestClient, path: str, headers: dict) -> None:
+    response = client.get(path, headers=headers)
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok", "service": "automatizacion-chile"}
+
+
+def test_health_works_without_jarvis_secret(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("JARVIS_SECRET")
+    assert client.get("/health").status_code == 200
 
 
 def test_run_uses_tenant_config_and_returns_finops_metrics(client: TestClient, ask_mock: MagicMock) -> None:
