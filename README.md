@@ -46,7 +46,7 @@ uvicorn api.server:app --reload
 Genera un secreto con `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Para probar, exporta el mismo valor en tu shell (`export JARVIS_SECRET=...`):
 
 ```bash
-curl -s localhost:8000/health -H "X-API-KEY: $JARVIS_SECRET"
+curl -s localhost:8000/health
 
 curl -s localhost:8000/run -H "X-API-KEY: $JARVIS_SECRET" -H "Content-Type: application/json" \
   -d '{"tenant_id": "internal", "prompt": "Explica en una línea qué es un RUT", "tier": "fast"}'

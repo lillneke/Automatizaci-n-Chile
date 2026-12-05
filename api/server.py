@@ -1,6 +1,6 @@
 """API FastAPI de Automatización-Chile: ``/health``, ``/run`` y ``/webhooks/ingest``.
 
-Todas las rutas exigen ``X-API-KEY`` (comparada con ``JARVIS_SECRET``). Los
+``/health`` y ``/healthz`` son públicos; ``/run`` y ``/webhooks/ingest`` exigen ``X-API-KEY`` (comparada con ``JARVIS_SECRET``). Los
 webhooks responden de inmediato y delegan el LLM a ``BackgroundTasks``, con
 idempotencia por ``tenant_id:source:event_id``. El resultado se entrega firmado
 (``X-JARVIS-SIGNATURE``) al ``callback_url`` del evento o a ``DEFAULT_CALLBACK_WEBHOOK``;
@@ -308,10 +308,11 @@ def process_event(event: IngestRequest, tenant: TenantConfig, key: str) -> None:
         )
 
 
-@app.get("/health", dependencies=[Depends(verify_api_key)])
+@app.get("/health")
+@app.get("/healthz")
 async def health() -> dict[str, str]:
-    """Estado básico del servicio (protegido con ``X-API-KEY``)."""
-    return {"status": "ok", "service": SERVICE_NAME, "version": APP_VERSION}
+    """Liveness check público y mínimo: no expone secretos ni datos internos."""
+    return {"status": "ok", "service": SERVICE_NAME}
 
 
 @app.post("/run", response_model=RunResponse, dependencies=[Depends(verify_api_key)])
