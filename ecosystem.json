@@ -1,0 +1,24 @@
+{
+  "project": "automatizacion-chile",
+  "version": "1.0.0",
+  "repo": "lillneke/Automatizaci-n-Chile",
+  "default_branch": "main",
+  "models": {
+    "fast": "claude-haiku-5-5",
+    "balanced": "claude-sonnet-5-5",
+    "complex": "claude-opus-5-5"
+  },
+  "endpoints": [
+    { "path": "/health", "method": "GET", "auth": "X-API-KEY" },
+    { "path": "/run", "method": "POST", "auth": "X-API-KEY" },
+    { "path": "/webhooks/ingest", "method": "POST", "auth": "X-API-KEY" }
+  ],
+  "orchestrator": {
+    "current": "make_core",
+    "migration": {
+      "to": "n8n_vps",
+      "status": "planned",
+      "contract": "El orquestador solo habla HTTP con los endpoints de este manifiesto (X-API-KEY); migrar de make_core a n8n_vps no requiere cambios en la API."
+    }
+  }
+}
