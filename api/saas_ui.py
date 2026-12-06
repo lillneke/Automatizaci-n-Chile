@@ -29,7 +29,7 @@ FONTS = """<link rel="preconnect" href="https://fonts.googleapis.com"><link rel=
 
 LANDING_HTML = f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Australis · Plataforma SaaS para Turismo en Chile</title>{FONTS}
+<title>Kriolum · Plataforma SaaS para Turismo en Chile</title>{FONTS}
 <style>{BASE_CSS}
   .wrap{{max-width:1040px;margin:0 auto;padding:24px 18px 56px}}
   .nav{{display:flex;justify-content:space-between;align-items:center;padding-bottom:18px;border-bottom:1px solid var(--line);margin-bottom:36px}}
@@ -48,7 +48,7 @@ LANDING_HTML = f"""<!DOCTYPE html>
 </style></head>
 <body><div class="wrap">
   <header class="nav">
-    <div><span class="serif" style="font-size:27px">Australis</span> <span style="font-size:12px;color:var(--muted);margin-left:8px">Aysén · Chile</span></div>
+    <div><span class="serif" style="font-size:27px">Kriolum</span> <span style="font-size:12px;color:var(--muted);margin-left:8px">Aysén · Chile</span></div>
     <a class="btn-out" href="/t/turismo_onix_patagonia">Ver vitrina ejemplo (Turismo Onix)</a>
   </header>
   <main class="grid">
@@ -89,7 +89,7 @@ LANDING_HTML = f"""<!DOCTYPE html>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-if(localStorage.getItem('australis_token')) location.href='/app';
+if(localStorage.getItem('kriolum_token')) location.href='/app';
 function showErr(m){{ $('errBox').textContent=m; $('errBox').classList.remove('hidden'); }}
 $('tReg').onclick = () => {{ $('tReg').classList.add('active'); $('tLog').classList.remove('active'); $('regForm').classList.remove('hidden'); $('logForm').classList.add('hidden'); $('errBox').classList.add('hidden'); }};
 $('tLog').onclick = () => {{ $('tLog').classList.add('active'); $('tReg').classList.remove('active'); $('logForm').classList.remove('hidden'); $('regForm').classList.add('hidden'); $('errBox').classList.add('hidden'); }};
@@ -98,20 +98,20 @@ $('regForm').onsubmit = async e => {{
   const r = await fetch('/auth/register',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{full_name:$('rName').value,business_name:$('rBiz').value,vertical:$('rVert').value,city:$('rCity').value,email:$('rEmail').value,password:$('rPass').value}})}});
   const d = await r.json();
   if(!r.ok){{ showErr(d.detail||'No se pudo crear la cuenta'); return; }}
-  localStorage.setItem('australis_token', d.token); location.href='/app';
+  localStorage.setItem('kriolum_token', d.token); location.href='/app';
 }};
 $('logForm').onsubmit = async e => {{
   e.preventDefault(); $('errBox').classList.add('hidden');
   const r = await fetch('/auth/login',{{method:'POST',headers:{{'Content-Type':'application/json'}},body:JSON.stringify({{email:$('lEmail').value,password:$('lPass').value}})}});
   const d = await r.json();
   if(!r.ok){{ showErr(d.detail||'Credenciales inválidas'); return; }}
-  localStorage.setItem('australis_token', d.token); location.href='/app';
+  localStorage.setItem('kriolum_token', d.token); location.href='/app';
 }};
 </script></body></html>"""
 
 APP_HTML = f"""<!DOCTYPE html>
 <html lang="es"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Panel Privado · Australis</title>{FONTS}
+<title>Panel Privado · Kriolum</title>{FONTS}
 <style>{BASE_CSS}
   .wrap{{max-width:1120px;margin:0 auto;padding:20px 16px 56px}}
   .nav{{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:20px}}
@@ -137,7 +137,7 @@ APP_HTML = f"""<!DOCTYPE html>
 <body><div class="wrap">
   <header class="nav">
     <div>
-      <span class="serif" style="font-size:25px">Australis</span>
+      <span class="serif" style="font-size:25px">Kriolum</span>
       <span id="bizLabel" style="font-size:13px;color:var(--forest);font-weight:600;margin-left:10px">Cargando...</span>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -220,13 +220,13 @@ APP_HTML = f"""<!DOCTYPE html>
 </div>
 <script>
 const $ = id => document.getElementById(id);
-const token = localStorage.getItem('australis_token');
+const token = localStorage.getItem('kriolum_token');
 if(!token) location.href='/login';
 const authH = () => ({{'Content-Type':'application/json','Authorization':'Bearer '+token}});
 
 async function loadAll(){{
   const r = await fetch('/app/workspace', {{headers:authH()}});
-  if(r.status===401){{ localStorage.removeItem('australis_token'); location.href='/login'; return; }}
+  if(r.status===401){{ localStorage.removeItem('kriolum_token'); location.href='/login'; return; }}
   const d = await r.json();
   $('bizLabel').textContent = d.tenant.business_name + ' · ' + d.tenant.city;
   $('publicLink').href = '/t/' + d.tenant.tenant_id;
@@ -289,9 +289,9 @@ $('cSend').onclick = async () => {{
 $('expCsvBtn').onclick = async () => {{
   const r = await fetch('/app/finance/export', {{headers:authH()}});
   const csv = await r.text();
-  const a = document.createElement('a'); a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv); a.download='reporte_sii_australis.csv'; a.click();
+  const a = document.createElement('a'); a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv); a.download='reporte_sii_kriolum.csv'; a.click();
 }};
-$('logoutBtn').onclick = () => {{ localStorage.removeItem('australis_token'); location.href='/login'; }};
+$('logoutBtn').onclick = () => {{ localStorage.removeItem('kriolum_token'); location.href='/login'; }};
 loadAll();
 </script></body></html>"""
 

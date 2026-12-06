@@ -5,7 +5,7 @@ DEMO_HTML = """<!DOCTYPE html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Australis · Turismo Onix Patagonia &amp; Operadores de Aysén</title>
+<title>Kriolum · Turismo Onix Patagonia &amp; Operadores de Aysén</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -102,7 +102,7 @@ DEMO_HTML = """<!DOCTYPE html>
 <div class="wrap">
   <header class="nav">
     <div class="brand">
-      <span class="brand-word">Australis</span>
+      <span class="brand-word">Kriolum</span>
       <span class="brand-loc">Aysén · Patagonia Chilena</span>
     </div>
     <button id="keyBtn" class="btn-text" type="button">
@@ -209,7 +209,7 @@ DEMO_HTML = """<!DOCTYPE html>
   </main>
 
   <section id="setupView" class="card hidden">
-    <h3>Registrar una nueva empresa en Australis</h3>
+    <h3>Registrar una nueva empresa en Kriolum</h3>
     <p class="card-desc">Completa los datos oficiales del operador para generar su configuración multi-empresa y cotizador.</p>
     <div style="display:grid;gap:12px;max-width:660px">
       <div class="field"><label>Rubro turístico</label>
@@ -227,7 +227,7 @@ DEMO_HTML = """<!DOCTYPE html>
   </section>
 
   <footer class="foot">
-    <span>Australis · Tecnología comercial hecha en la Región de Aysén</span>
+    <span>Kriolum · Tecnología comercial hecha en la Región de Aysén</span>
     <span>Turismo Onix Patagonia · Cochrane · SERNATUR · Decreto N°222</span>
   </footer>
 </div>
@@ -376,7 +376,7 @@ $('csvBtn').onclick = () => {
   const csv = rows.map(r => r.map(x => `"${x}"`).join(',')).join('\\n');
   const a = document.createElement('a');
   a.href = 'data:text/csv;charset=utf-8,' + encodeURIComponent(csv);
-  a.download = 'seguimiento_australis_leads.csv'; a.click();
+  a.download = 'seguimiento_kriolum_leads.csv'; a.click();
 };
 $('autoBtn').onclick = async () => {
   if(!getKey()){ $('keyModal').classList.add('open'); return; }
@@ -405,7 +405,7 @@ $('setupTab').onclick = () => {
 };
 $('backDemoBtn').onclick = () => document.querySelector('.tab[data-tenant="'+tenant+'"]').click();
 $('genProfileBtn').onclick = () => {
-  $('profileOut').textContent = `FICHA AUSTRALIS\\nRubro: ${$('sType').value}\\nNegocio: ${$('sName').value||'Por definir'}\\nTarifas: ${$('sPrices').value||'Por definir'}\\nPolíticas: ${$('sRules').value||'Por definir'}`;
+  $('profileOut').textContent = `FICHA KRIOLUM\\nRubro: ${$('sType').value}\\nNegocio: ${$('sName').value||'Por definir'}\\nTarifas: ${$('sPrices').value||'Por definir'}\\nPolíticas: ${$('sRules').value||'Por definir'}`;
   $('profileOut').classList.remove('hidden');
 };
 $('pauseBtn').onclick = async () => {

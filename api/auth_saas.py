@@ -31,7 +31,7 @@ from api.turismo_aysen import (
 
 
 def _secret_bytes() -> bytes:
-    return (os.getenv("JARVIS_SECRET") or "australis-dev-secret-change-me").encode("utf-8")
+    return (os.getenv("JARVIS_SECRET") or "kriolum-dev-secret-change-me").encode("utf-8")
 
 
 def _now_iso() -> str:
