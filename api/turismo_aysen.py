@@ -4,7 +4,7 @@ import hashlib
 import hmac
 import json
 import os
-import sqlite3
+from api.db import get_conn
 from datetime import datetime, timezone
 from typing import Any, Callable
 
@@ -27,7 +27,7 @@ def _db_path() -> str:
 
 
 def init_db() -> None:
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,7 +75,7 @@ def _now() -> str:
 
 def is_bot_paused(tenant_id: str, user_id: str) -> bool:
     init_db()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         row = conn.execute(
             "SELECT bot_pausado FROM conversations WHERE tenant_id=? AND user_id=?",
             (tenant_id, user_id),
@@ -85,7 +85,7 @@ def is_bot_paused(tenant_id: str, user_id: str) -> bool:
 
 def set_bot_paused(tenant_id: str, user_id: str, paused: bool, intencion: str = "manual") -> None:
     init_db()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         conn.execute(
             """INSERT INTO conversations (tenant_id, user_id, bot_pausado, intencion, updated_at)
                VALUES (?, ?, ?, ?, ?)
@@ -97,7 +97,7 @@ def set_bot_paused(tenant_id: str, user_id: str, paused: bool, intencion: str = 
 
 def get_history(tenant_id: str, user_id: str, limit: int = 12) -> list[dict[str, str]]:
     init_db()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         rows = conn.execute(
             "SELECT role, content, created_at FROM messages WHERE tenant_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
             (tenant_id, user_id, limit),
@@ -116,7 +116,7 @@ def save_turn(
 ) -> None:
     init_db()
     now = _now()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         conn.execute(
             "INSERT INTO messages (tenant_id, user_id, role, content, created_at) VALUES (?, ?, 'user', ?, ?)",
             (tenant_id, user_id, user_msg, now),
@@ -178,8 +178,8 @@ def _verify_meta_signature(raw_body: bytes, signature_header: str | None) -> boo
 
 def _mark_wamid_seen(wamid: str) -> bool:
     init_db()
-    with sqlite3.connect(_db_path()) as conn:
-        cur = conn.execute("INSERT OR IGNORE INTO wa_seen (wamid, created_at) VALUES (?, ?)", (wamid, _now()))
+    with get_conn() as conn:
+        cur = conn.execute("INSERT INTO wa_seen (wamid, created_at) VALUES (?, ?) ON CONFLICT (wamid) DO NOTHING", (wamid, _now()))
         return cur.rowcount == 1
 
 
@@ -257,7 +257,7 @@ def create_turismo_router(
     @router.get("/leads", dependencies=[Depends(verify_api_key)])
     def list_leads(limit: int = Query(default=30, ge=1, le=200)) -> dict[str, Any]:
         init_db()
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             rows = conn.execute(
                 "SELECT id, tenant_id, user_id, canal, ultimo_mensaje, respuesta, intencion, bot_pausado, created_at FROM leads ORDER BY id DESC LIMIT ?",
                 (limit,),

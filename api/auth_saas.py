@@ -7,7 +7,7 @@ import json
 import os
 import re
 import secrets
-import sqlite3
+from api.db import get_conn, is_postgres
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -86,7 +86,7 @@ def _slugify(name: str) -> str:
 
 def init_saas_db() -> None:
     init_db()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         conn.execute(
             """CREATE TABLE IF NOT EXISTS saas_tenants (
                 tenant_id TEXT PRIMARY KEY,
@@ -175,7 +175,7 @@ def build_tenant_system_prompt(t: dict[str, Any]) -> str:
 
 def get_saas_tenant(tenant_id: str) -> dict[str, Any]:
     init_saas_db()
-    with sqlite3.connect(_db_path()) as conn:
+    with get_conn() as conn:
         row = conn.execute(
             "SELECT tenant_id, business_name, vertical, city, whatsapp, tarifas, politicas, trial_ends_at FROM saas_tenants WHERE tenant_id=?",
             (tenant_id,),
@@ -237,6 +237,13 @@ def create_saas_router() -> APIRouter:
     router = APIRouter()
     init_saas_db()
 
+    @router.get("/health/db")
+    def health_db() -> dict[str, str]:
+        init_saas_db()
+        with get_conn() as conn:
+            conn.execute("SELECT 1").fetchone()
+        return {"status": "ok", "engine": "postgres" if is_postgres() else "sqlite"}
+
     @router.get("/", response_class=HTMLResponse)
     @router.get("/login", response_class=HTMLResponse)
     async def landing_login() -> str:
@@ -258,7 +265,7 @@ def create_saas_router() -> APIRouter:
         base_slug = _slugify(body.business_name)
         now = _now_iso()
         trial = (datetime.now(timezone.utc) + timedelta(days=14)).isoformat()
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             if conn.execute("SELECT 1 FROM saas_users WHERE email=?", (email,)).fetchone():
                 raise HTTPException(status_code=409, detail="Ese correo ya está registrado")
             tid = base_slug
@@ -275,10 +282,10 @@ def create_saas_router() -> APIRouter:
                 ),
             )
             cur = conn.execute(
-                "INSERT INTO saas_users (tenant_id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'owner', ?)",
+                "INSERT INTO saas_users (tenant_id, email, full_name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'owner', ?) RETURNING id",
                 (tid, email, body.full_name.strip(), hash_password(body.password), now),
             )
-            uid = int(cur.lastrowid)
+            uid = int(cur.fetchone()[0])
         token = create_session_token(uid, tid, email)
         return {"token": token, "tenant_id": tid, "email": email, "trial_ends_at": trial}
 
@@ -286,7 +293,7 @@ def create_saas_router() -> APIRouter:
     def login(body: LoginBody) -> dict[str, Any]:
         init_saas_db()
         email = body.email.strip().lower()
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             row = conn.execute(
                 "SELECT id, tenant_id, email, full_name, password_hash FROM saas_users WHERE email=?",
                 (email,),
@@ -300,7 +307,7 @@ def create_saas_router() -> APIRouter:
     def get_workspace(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         tid = user["tid"]
         tenant = get_saas_tenant(tid)
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             b_rows = conn.execute(
                 """SELECT id, guest_name, guest_contact, service_name, travel_date, pax, amount_clp, currency,
                           status, ficha_222_ok, boleta_sii_ok, notes, created_at
@@ -350,14 +357,14 @@ def create_saas_router() -> APIRouter:
     def create_booking(body: BookingCreate, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         init_saas_db()
         tid = user["tid"]
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO saas_bookings (tenant_id, guest_name, guest_contact, service_name, travel_date, pax, amount_clp, currency, notes, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                 (tid, body.guest_name.strip(), body.guest_contact.strip(), body.service_name.strip(),
                  body.travel_date.strip(), body.pax, body.amount_clp, body.currency.upper(), body.notes.strip(), _now_iso()),
             )
-            bid = int(cur.lastrowid)
+            bid = int(cur.fetchone()[0])
         return {"id": bid, "status": "created"}
 
     @router.patch("/app/bookings/{booking_id}")
@@ -374,7 +381,7 @@ def create_saas_router() -> APIRouter:
         if not fields:
             return {"status": "noop"}
         vals.extend([booking_id, tid])
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             cur = conn.execute(f"UPDATE saas_bookings SET {', '.join(fields)} WHERE id=? AND tenant_id=?", vals)
             if cur.rowcount == 0:
                 raise HTTPException(status_code=404, detail="Reserva no encontrada")
@@ -383,7 +390,7 @@ def create_saas_router() -> APIRouter:
     @router.post("/app/config")
     def update_config(body: ConfigUpdate, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
         tid = user["tid"]
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             conn.execute(
                 """UPDATE saas_tenants SET business_name=?, vertical=?, city=?, whatsapp=?, tarifas=?, politicas=?
                    WHERE tenant_id=?""",
@@ -423,7 +430,7 @@ def create_saas_router() -> APIRouter:
     @router.get("/app/finance/export", response_class=PlainTextResponse)
     def export_finance_csv(user: dict[str, Any] = Depends(get_current_user)) -> str:
         tid = user["tid"]
-        with sqlite3.connect(_db_path()) as conn:
+        with get_conn() as conn:
             rows = conn.execute(
                 """SELECT travel_date, guest_name, service_name, pax, amount_clp, currency, status, ficha_222_ok, boleta_sii_ok
                    FROM saas_bookings WHERE tenant_id=? ORDER BY travel_date DESC""",
