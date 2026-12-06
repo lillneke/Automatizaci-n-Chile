@@ -207,6 +207,7 @@ def create_turismo_router(
     router = APIRouter()
     init_db()
 
+    @router.get("/", response_class=HTMLResponse)
     @router.get("/demo", response_class=HTMLResponse)
     async def demo_ui() -> str:
         return DEMO_HTML
