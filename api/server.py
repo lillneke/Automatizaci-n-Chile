@@ -374,3 +374,5 @@ async def ingest(event: IngestRequest, background_tasks: BackgroundTasks) -> Ing
 
 from api.turismo_aysen import create_turismo_router
 app.include_router(create_turismo_router(verify_api_key, get_active_tenant))
+from api.auth_saas import create_saas_router
+app.include_router(create_saas_router())
