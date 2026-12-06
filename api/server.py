@@ -371,3 +371,6 @@ async def ingest(event: IngestRequest, background_tasks: BackgroundTasks) -> Ing
     log_event(logger, "webhook_accepted", **context)
     background_tasks.add_task(process_event, event, tenant, key)
     return IngestResponse(accepted=True, event_id=event.event_id)
+
+from api.turismo_aysen import create_turismo_router
+app.include_router(create_turismo_router(verify_api_key, get_active_tenant))
