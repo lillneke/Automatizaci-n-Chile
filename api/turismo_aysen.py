@@ -201,99 +201,262 @@ DEMO_HTML = """<!DOCTYPE html>
 <html lang="es">
 <head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-<title>Turismo Aysén IA · Demo en Vivo</title>
+<title>Asistente Turístico Patagonia Aysén · Demo</title>
 <style>
-  *{box-sizing:border-box} body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;background:#0b1120;color:#f8fafc}
-  .wrap{max-width:920px;margin:0 auto;padding:16px}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Inter,sans-serif;background:#090d16;color:#f8fafc}
+  .wrap{max-width:980px;margin:0 auto;padding:16px}
   .top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px}
-  .badge{background:#1e293b;color:#34d399;padding:4px 10px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #334155}
+  .brand h1{margin:0;font-size:20px;letter-spacing:-.02em}
+  .brand p{margin:3px 0 0;font-size:12px;color:#94a3b8}
+  .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:99px;font-size:12px;font-weight:700;border:1px solid #1e293b;background:#111827;color:#34d399;cursor:pointer}
+  .tabs{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+  .tab{padding:9px 14px;border-radius:12px;border:1px solid #1f2937;background:#111827;color:#cbd5e1;font-size:13px;font-weight:700;cursor:pointer}
+  .tab.active{background:#7c3aed;border-color:#7c3aed;color:#fff}
   .grid{display:grid;grid-template-columns:1fr;gap:14px}
-  @media(min-width:780px){.grid{grid-template-columns:1.25fr 1fr}}
-  .card{background:#111827;border:1px solid #1f2937;border-radius:16px;padding:14px}
-  .row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-  input,select,button{border-radius:10px;border:1px solid #334155;padding:10px 12px;font-size:14px}
-  input,select{background:#0f172a;color:#f8fafc;flex:1;min-width:140px}
-  button{background:#7c3aed;color:#fff;font-weight:700;border:none;cursor:pointer}
-  button.sec{background:#1e293b;color:#cbd5e1;border:1px solid #334155}
-  button.warn{background:#dc2626}
-  .chat{height:340px;overflow-y:auto;background:#0b141a;border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:8px;margin-bottom:10px;border:1px solid #1f2937}
-  .msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:14px;line-height:1.4;white-space:pre-wrap}
-  .u{align-self:flex-end;background:#005c4b;color:#fff}
-  .b{align-self:flex-start;background:#1f2c34;color:#e2e8f0}
-  .lead{background:#0f172a;border:1px solid #1f2937;border-radius:10px;padding:10px;margin-bottom:8px;font-size:12px}
-  .tag{display:inline-block;padding:2px 7px;border-radius:6px;background:#312e81;color:#c7d2fe;font-weight:700;font-size:11px;margin-right:6px}
+  @media(min-width:800px){.grid{grid-template-columns:1.3fr .95fr}}
+  .card{background:#111827;border:1px solid #1f2937;border-radius:18px;padding:14px}
+  .hero-btn{width:100%;padding:12px 14px;border-radius:12px;border:none;background:linear-gradient(90deg,#10b981,#059669);color:#022c22;font-weight:800;font-size:14px;cursor:pointer;margin-bottom:10px}
+  .hero-btn:disabled{opacity:.6;cursor:wait}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+  .chip{padding:6px 10px;border-radius:99px;border:1px solid #334155;background:#0f172a;color:#e2e8f0;font-size:12px;cursor:pointer}
+  .chip:hover{border-color:#7c3aed}
+  .chat{height:350px;overflow-y:auto;background:#0b141a;border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:9px;margin-bottom:10px;border:1px solid #1f2937}
+  .msg{max-width:86%;padding:10px 13px;border-radius:14px;font-size:14px;line-height:1.45;white-space:pre-wrap}
+  .u{align-self:flex-end;background:#005c4b;color:#fff;border-bottom-right-radius:4px}
+  .b{align-self:flex-start;background:#1f2c34;color:#f1f5f9;border-bottom-left-radius:4px}
+  .meta{font-size:10px;color:#94a3b8;margin-top:4px}
+  .row{display:flex;gap:8px;align-items:center}
+  input,textarea{background:#0f172a;color:#f8fafc;border:1px solid #334155;border-radius:11px;padding:10px 12px;font-size:14px;width:100%}
+  .btn{padding:10px 14px;border-radius:11px;border:none;background:#7c3aed;color:#fff;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap}
+  .btn.sec{background:#1e293b;color:#e2e8f0;border:1px solid #334155}
+  .btn.danger{background:#dc2626}
+  .lead{background:#0f172a;border:1px solid #1f2937;border-radius:12px;padding:10px;margin-bottom:8px;font-size:12px}
+  .tag{display:inline-block;padding:2px 8px;border-radius:99px;font-weight:700;font-size:11px;margin-right:6px;background:#312e81;color:#c7d2fe}
+  .tag.hot{background:#065f46;color:#a7f3d0}
+  .tag.hum{background:#7f1d1d;color:#fecaca}
+  .modal{position:fixed;inset:0;background:rgba(2,6,23,.82);display:none;align-items:center;justify-content:center;padding:16px;z-index:50}
+  .modal.open{display:flex}
+  .box{background:#111827;border:1px solid #334155;border-radius:18px;padding:18px;max-width:420px;width:100%}
+  .hidden{display:none}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="top">
-    <div><h2 style="margin:0;font-size:20px">Patagonia Aysén · Motor Comercial IA</h2>
-    <div style="font-size:12px;color:#94a3b8">100% Python en Railway · Memoria por cliente · Escalamiento humano</div></div>
-    <span class="badge">● EN VIVO</span>
-  </div>
-  <div class="card" style="margin-bottom:14px">
-    <div class="row">
-      <input id="apiKey" type="password" placeholder="Pega tu X-API-KEY (JARVIS_SECRET)">
-      <select id="tenant">
-        <option value="aysen_alojamiento_demo">Alojamiento Aysén (Cabañas/Lodge)</option>
-        <option value="aysen_tours_demo">Tours Aysén (Capillas de Mármol/Glaciar)</option>
-      </select>
-      <input id="userId" value="+56987654321" placeholder="Teléfono turista">
+    <div class="brand">
+      <h1>Asistente Turístico · Patagonia Aysén</h1>
+      <p>Atención 24/7 en Español, Inglés y Portugués · Derivación automática al dueño</p>
     </div>
-    <div class="row" style="margin-bottom:0">
-      <button id="pauseBtn" class="sec" type="button">⏸ Pausar Bot (Modo Humano)</button>
-      <button id="refreshBtn" class="sec" type="button">↻ Ver Leads</button>
-    </div>
+    <button id="keyPill" class="pill" type="button">🔑 Activar modo en vivo</button>
   </div>
-  <div class="grid">
+
+  <div class="tabs">
+    <button class="tab active" data-tenant="aysen_alojamiento_demo" type="button">🏡 Cabañas &amp; Lodge</button>
+    <button class="tab" data-tenant="aysen_tours_demo" type="button">🚤 Tours &amp; Navegación</button>
+    <button id="setupTab" class="tab" type="button">⚙️ Cargar mi negocio</button>
+  </div>
+
+  <div id="demoView" class="grid">
     <div class="card">
-      <div id="chat" class="chat"><div class="msg b">Hola 👋 Soy el asistente de prueba de Patagonia Aysén. Pega tu X-API-KEY arriba y escríbeme en español, inglés o portugués.</div></div>
-      <div class="row" style="margin-bottom:0">
-        <input id="msg" placeholder="Ej: Hola, cuánto sale cabaña para 2 en enero?">
-        <button id="sendBtn" type="button">Enviar</button>
+      <button id="autoBtn" class="hero-btn" type="button">▶ Ver Demo Automática (5 preguntas reales)</button>
+      <div id="chips" class="chips"></div>
+      <div id="chat" class="chat">
+        <div class="msg b">¡Hola! Soy el asistente de prueba para operadores turísticos de Aysén. Toca el botón verde arriba para ver una demostración automática de 5 preguntas reales, o elige una pregunta rápida.</div>
+      </div>
+      <div class="row">
+        <input id="msg" placeholder="Escribe como si fueras un turista...">
+        <button id="sendBtn" class="btn" type="button">Enviar</button>
       </div>
     </div>
+
     <div class="card">
-      <h3 style="margin:0 0 10px 0;font-size:15px">Leads y conversaciones capturadas</h3>
-      <div id="leads" style="max-height:385px;overflow-y:auto;color:#94a3b8;font-size:13px">Envía un mensaje o toca "Ver Leads".</div>
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h3 style="margin:0;font-size:15px">Interesados capturados</h3>
+        <button id="pauseBtn" class="btn sec" type="button">⏸ Pausar Bot</button>
+      </div>
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:10px">Cada consulta queda guardada automáticamente. Si hay reclamo o pedido especial, el bot se pausa solo para que responda el dueño.</div>
+      <div id="leads" style="max-height:360px;overflow-y:auto;color:#94a3b8;font-size:13px">Inicia una conversación para ver los interesados aquí.</div>
+    </div>
+  </div>
+
+  <div id="setupView" class="card hidden">
+    <h3 style="margin:0 0 6px;font-size:17px">Configuración rápida para nuevos clientes (sin código)</h3>
+    <p style="margin:0 0 14px;font-size:13px;color:#94a3b8">Llena estos 4 datos con el dueño del negocio y genera su ficha lista para activar en WhatsApp.</p>
+    <div style="display:grid;gap:10px">
+      <input id="sName" placeholder="Nombre del negocio (ej: Cabañas Río Baker)">
+      <input id="sPrices" placeholder="Tarifas oficiales (ej: Cabaña 2p $90.000, Tinaja $30.000)">
+      <input id="sRules" placeholder="Horarios y reglas (ej: Check-in 15:00, mascotas sí, cancelación 48h)">
+      <textarea id="sExtra" rows="3" placeholder="Servicios extra o ubicación (ej: 10 min de Coyhaique, transfer Balmaceda)"></textarea>
+      <div class="row">
+        <button id="genProfileBtn" class="btn" type="button">Generar resumen listo para activar</button>
+        <button id="backDemoBtn" class="btn sec" type="button">Volver al chat</button>
+      </div>
+      <pre id="profileOut" class="hidden" style="background:#0b141a;border:1px solid #334155;border-radius:12px;padding:12px;font-size:12px;color:#a7f3d0;white-space:pre-wrap;margin:0"></pre>
     </div>
   </div>
 </div>
+
+<div id="keyModal" class="modal">
+  <div class="box">
+    <h3 style="margin:0 0 6px;font-size:16px">Activar acceso administrador</h3>
+    <p style="margin:0 0 12px;font-size:12px;color:#94a3b8">Se guarda solo en este dispositivo para que puedas mostrar la demo sin volver a ingresarla.</p>
+    <input id="keyInput" type="password" placeholder="Pega tu clave de acceso (JARVIS_SECRET)" style="margin-bottom:10px">
+    <div class="row" style="justify-content:flex-end">
+      <button id="closeModalBtn" class="btn sec" type="button">Cancelar</button>
+      <button id="saveKeyBtn" class="btn" type="button">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <script>
-let paused = false;
 const $ = id => document.getElementById(id);
-function addMsg(cls, txt){const d=document.createElement('div');d.className='msg '+cls;d.textContent=txt;$('chat').appendChild(d);$('chat').scrollTop=$('chat').scrollHeight;}
-async function loadLeads(){
-  const k=$('apiKey').value.trim(); if(!k) return;
-  const r=await fetch('/leads',{headers:{'X-API-KEY':k}});
-  if(!r.ok){$('leads').textContent='Error '+r.status+' (revisa tu X-API-KEY)';return;}
-  const data=await r.json();
-  if(!data.leads.length){$('leads').textContent='Sin leads todavía.';return;}
-  $('leads').innerHTML=data.leads.map(l=>`<div class="lead"><span class="tag">${l.intencion}</span><b>${l.user_id}</b> · ${l.tenant_id}<br><i>"${l.ultimo_mensaje}"</i></div>`).join('');
+let tenant = 'aysen_alojamiento_demo';
+let userId = 'turista_' + Math.floor(1000 + Math.random()*9000);
+let paused = false;
+
+const PRESETS = {
+  aysen_alojamiento_demo: [
+    'Hola, cuánto sale cabaña para 2 en enero?',
+    'Hi! We land in Balmaceda airport, can we add hot tub?',
+    'Aceptan perro pequeño y a qué hora es el check-in?',
+    'Hazme una rebaja especial o quiero hablar con el dueño'
+  ],
+  aysen_tours_demo: [
+    'Cuánto sale el Full Day a Capillas de Mármol desde Coyhaique?',
+    'What happens if the weather or wind is bad for sailing?',
+    'Somos 4 personas para febrero, qué nivel pide Glaciar Exploradores?',
+    'Quiero hablar con un humano por un reclamo'
+  ]
+};
+
+function getKey(){ try{return localStorage.getItem('aysen_demo_key')||'';}catch(e){return '';} }
+function setKey(v){ try{localStorage.setItem('aysen_demo_key',v);}catch(e){} updatePill(); }
+function updatePill(){
+  const ok = Boolean(getKey());
+  $('keyPill').textContent = ok ? '● En vivo (Listo)' : '🔑 Activar modo en vivo';
+  $('keyPill').style.color = ok ? '#34d399' : '#fbbf24';
 }
-$('sendBtn').onclick = async () => {
-  const k=$('apiKey').value.trim(), m=$('msg').value.trim();
-  if(!k){alert('Pega tu X-API-KEY arriba');return;}
-  if(!m) return;
-  addMsg('u', m); $('msg').value='';
-  const r=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json','X-API-KEY':k},body:JSON.stringify({tenant_id:$('tenant').value,user_id:$('userId').value.trim()||'demo',message:m,canal:'demo'})});
-  const d=await r.json();
-  if(!r.ok){addMsg('b','Error '+r.status+': '+(d.detail||JSON.stringify(d)));return;}
-  paused=Boolean(d.bot_pausado);
-  $('pauseBtn').textContent=paused?'▶ Reanudar Bot (Pausado)':'⏸ Pausar Bot (Modo Humano)';
-  $('pauseBtn').className=paused?'warn':'sec';
-  addMsg('b', d.reply + (d.bot_pausado ? '\n\n[⚠️ Bot pausado: derivado al dueño]' : ''));
+function renderChips(){
+  $('chips').innerHTML = PRESETS[tenant].map(q => `<button class="chip" type="button">${q}</button>`).join('');
+  $('chips').querySelectorAll('.chip').forEach(b => b.onclick = () => sendMessage(b.textContent));
+}
+function addMsg(cls, txt, meta=''){
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  d.textContent = txt;
+  if(meta){ const m=document.createElement('div'); m.className='meta'; m.textContent=meta; d.appendChild(m); }
+  $('chat').appendChild(d);
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+function syncPauseBtn(){
+  $('pauseBtn').textContent = paused ? '▶ Reanudar Bot' : '⏸ Pausar Bot';
+  $('pauseBtn').className = paused ? 'btn danger' : 'btn sec';
+}
+async function loadLeads(){
+  const k = getKey(); if(!k) return;
+  const r = await fetch('/leads?limit=12', {headers:{'X-API-KEY':k}});
+  if(!r.ok) return;
+  const data = await r.json();
+  if(!data.leads.length){ $('leads').textContent='Sin interesados todavía.'; return; }
+  $('leads').innerHTML = data.leads.map(l => {
+    const cls = l.bot_pausado ? 'hum' : (l.intencion==='reserva_caliente' ? 'hot' : '');
+    const lbl = l.bot_pausado ? 'Derivado a dueño' : (l.intencion==='reserva_caliente' ? 'Reserva caliente' : 'Consulta');
+    return `<div class="lead"><span class="tag ${cls}">${lbl}</span><b>${l.user_id}</b><br><span style="color:#cbd5e1">"${l.ultimo_mensaje}"</span></div>`;
+  }).join('');
+}
+async function sendMessage(text){
+  const k = getKey();
+  if(!k){ $('keyModal').classList.add('open'); return false; }
+  const m = (text || $('msg').value).trim();
+  if(!m) return false;
+  if(!text) $('msg').value = '';
+  addMsg('u', m);
+  const r = await fetch('/chat', {
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-API-KEY':k},
+    body:JSON.stringify({tenant_id:tenant,user_id:userId,message:m,canal:'demo'})
+  });
+  const d = await r.json();
+  if(!r.ok){
+    addMsg('b', r.status===401 ? 'Clave inválida. Toca el botón de arriba para actualizarla.' : ('Error: '+(d.detail||r.status)));
+    return false;
+  }
+  paused = Boolean(d.bot_pausado);
+  syncPauseBtn();
+  const meta = d.bot_pausado ? '⚠️ Bot pausado automáticamente · Alerta enviada al dueño' : (d.latency_ms ? `Respondido en ${(d.latency_ms/1000).toFixed(1)}s` : '');
+  addMsg('b', d.reply, meta);
   loadLeads();
+  return true;
+}
+
+$('autoBtn').onclick = async () => {
+  if(!getKey()){ $('keyModal').classList.add('open'); return; }
+  $('autoBtn').disabled = true;
+  $('autoBtn').textContent = '⏳ Ejecutando prueba real en vivo...';
+  userId = 'demo_' + Math.floor(1000 + Math.random()*9000);
+  paused = false; syncPauseBtn();
+  $('chat').innerHTML = '';
+  const script = tenant === 'aysen_alojamiento_demo' ? [
+    'Hola! Cuánto sale una cabaña para 2 personas en enero?',
+    'Genial, llegamos en vuelo a Balmaceda el 15 de enero por 3 noches. Podemos agregar tinaja?',
+    'Hi, switching to English for my partner: what is the check-in time?',
+    '¿Me puedes confirmar si tienen disponible del 15 al 18 y hacerme un 40% de descuento?',
+    'Perfecto, quiero hablar con el dueño para cerrar'
+  ] : [
+    'Hola, cuánto sale ir a Capillas de Mármol desde Coyhaique?',
+    'Somos 4 personas para la segunda semana de enero, qué incluye?',
+    'What happens if there is strong wind and the boat cannot sail?',
+    'También nos interesa Glaciar Exploradores, es apto para principiantes?',
+    'Quiero hablar con un humano para coordinar el abono'
+  ];
+  for(const q of script){
+    const ok = await sendMessage(q);
+    if(!ok) break;
+    await new Promise(res => setTimeout(res, 900));
+  }
+  $('autoBtn').disabled = false;
+  $('autoBtn').textContent = '▶ Repetir Demo Automática (5 preguntas reales)';
+};
+
+document.querySelectorAll('.tab[data-tenant]').forEach(t => {
+  t.onclick = () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    tenant = t.dataset.tenant;
+    userId = 'turista_' + Math.floor(1000 + Math.random()*9000);
+    paused = false; syncPauseBtn();
+    $('setupView').classList.add('hidden');
+    $('demoView').classList.remove('hidden');
+    $('chat').innerHTML = '<div class="msg b">Negocio cambiado. Toca "Ver Demo Automática" o elige una pregunta rápida.</div>';
+    renderChips();
+  };
+});
+$('setupTab').onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  $('setupTab').classList.add('active');
+  $('demoView').classList.add('hidden');
+  $('setupView').classList.remove('hidden');
+};
+$('backDemoBtn').onclick = () => document.querySelector('.tab[data-tenant="'+tenant+'"]').click();
+$('genProfileBtn').onclick = () => {
+  const out = `FICHA LISTA PARA ACTIVAR\nNegocio: ${$('sName').value||'Sin nombre'}\nTarifas: ${$('sPrices').value||'Por definir'}\nReglas: ${$('sRules').value||'Por definir'}\nExtras: ${$('sExtra').value||'Ninguno'}`;
+  $('profileOut').textContent = out;
+  $('profileOut').classList.remove('hidden');
 };
 $('pauseBtn').onclick = async () => {
-  const k=$('apiKey').value.trim(); if(!k) return;
+  const k = getKey(); if(!k){ $('keyModal').classList.add('open'); return; }
   paused = !paused;
-  await fetch(`/conversations/${$('tenant').value}/${encodeURIComponent($('userId').value.trim()||'demo')}/pause`,{method:'POST',headers:{'Content-Type':'application/json','X-API-KEY':k},body:JSON.stringify({paused})});
-  $('pauseBtn').textContent=paused?'▶ Reanudar Bot (Pausado)':'⏸ Pausar Bot (Modo Humano)';
-  $('pauseBtn').className=paused?'warn':'sec';
+  await fetch(`/conversations/${tenant}/${encodeURIComponent(userId)}/pause`,{method:'POST',headers:{'Content-Type':'application/json','X-API-KEY':k},body:JSON.stringify({paused})});
+  syncPauseBtn();
 };
-$('refreshBtn').onclick = loadLeads;
-$('msg').addEventListener('keydown', e => { if(e.key==='Enter') $('sendBtn').click(); });
+$('keyPill').onclick = () => { $('keyInput').value = getKey(); $('keyModal').classList.add('open'); };
+$('closeModalBtn').onclick = () => $('keyModal').classList.remove('open');
+$('saveKeyBtn').onclick = () => { setKey($('keyInput').value.trim()); $('keyModal').classList.remove('open'); loadLeads(); };
+$('sendBtn').onclick = () => sendMessage();
+$('msg').addEventListener('keydown', e => { if(e.key==='Enter') sendMessage(); });
+
+updatePill(); renderChips(); loadLeads();
 </script>
 </body>
 </html>"""
