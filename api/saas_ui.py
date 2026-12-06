@@ -248,7 +248,7 @@ async function loadAll(){{
         <option value="confirmada" ${{b.status==='confirmada'?'selected':''}}>Confirmada</option>
         <option value="completada" ${{b.status==='completada'?'selected':''}}>Completada</option>
       </select></td>
-      <td><button class="btn-out" style="padding:5px 9px;font-size:11.5px" onclick="patchB(${{b.id}},{{ficha_222_ok:${{!b.ficha_222_ok}}}})">${{b.ficha_222_ok?'Firmada':'Pendiente'}}</button></td>
+      <td><button class="btn-out" style="padding:5px 9px;font-size:11.5px" onclick="patchB(${{b.id}},{{ficha_222_ok:${{!b.ficha_222_ok}}}})">${{b.ficha_222_ok?'Firmada':'Pendiente'}}</button> <a class="btn-out" style="padding:5px 8px;font-size:11px" target="_blank" href="${{b.waiver_url}}">Link</a></td>
       <td><button class="btn-out" style="padding:5px 9px;font-size:11.5px" onclick="patchB(${{b.id}},{{boleta_sii_ok:${{!b.boleta_sii_ok}}}})">${{b.boleta_sii_ok?'Emitida':'Pendiente'}}</button></td>
     </tr>`).join('');
   }}

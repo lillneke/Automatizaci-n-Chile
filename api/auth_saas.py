@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 from api.db import get_conn, is_postgres
+from api.waiver_222 import sign_booking_token, init_waiver_db
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -240,6 +241,7 @@ def create_saas_router() -> APIRouter:
     @router.get("/health/db")
     def health_db() -> dict[str, str]:
         init_saas_db()
+        init_waiver_db()
         with get_conn() as conn:
             conn.execute("SELECT 1").fetchone()
         return {"status": "ok", "engine": "postgres" if is_postgres() else "sqlite"}
@@ -324,7 +326,7 @@ def create_saas_router() -> APIRouter:
                 "id": r[0], "guest_name": r[1], "guest_contact": r[2], "service_name": r[3],
                 "travel_date": r[4], "pax": r[5], "amount_clp": r[6], "currency": r[7],
                 "status": r[8], "ficha_222_ok": bool(r[9]), "boleta_sii_ok": bool(r[10]),
-                "notes": r[11], "created_at": r[12],
+                "notes": r[11], "created_at": r[12], "waiver_url": f"/ficha/{r[0]}/{sign_booking_token(r[0], tid)}",
             }
             for r in b_rows
         ]

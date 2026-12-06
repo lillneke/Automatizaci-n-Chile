@@ -376,3 +376,29 @@ from api.turismo_aysen import create_turismo_router
 app.include_router(create_turismo_router(verify_api_key, get_active_tenant))
 from api.auth_saas import create_saas_router
 app.include_router(create_saas_router())
+
+import time as _sec_time
+from collections import defaultdict as _defaultdict
+from starlette.responses import JSONResponse as _JSONResponse
+
+_AUTH_HITS: dict[str, list[float]] = _defaultdict(list)
+
+
+@app.middleware("http")
+async def _kriolum_security_middleware(request, call_next):
+    if request.url.path in ("/auth/login", "/auth/register") and request.method == "POST":
+        ip = request.client.host if request.client else "unknown"
+        now = _sec_time.time()
+        _AUTH_HITS[ip] = [t for t in _AUTH_HITS[ip] if now - t < 300]
+        if len(_AUTH_HITS[ip]) >= 20:
+            return _JSONResponse({"detail": "Demasiados intentos, espera 5 minutos"}, status_code=429)
+        _AUTH_HITS[ip].append(now)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+from api.waiver_222 import create_waiver_router
+app.include_router(create_waiver_router())
