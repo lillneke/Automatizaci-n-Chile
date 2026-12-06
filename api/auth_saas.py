@@ -444,4 +444,20 @@ def create_saas_router() -> APIRouter:
             lines.append(f'"{r[0]}","{r[1]}","{r[2]}",{r[3]},{r[4]},"{r[5]}","{doc_sii}","{r[6]}",{"SI" if r[7] else "NO"},{"EMITIDA" if r[8] else "PENDIENTE"}')
         return "\n".join(lines)
 
+
+    @router.get("/admin/backup")
+    def admin_backup(x_api_key: str | None = Header(default=None, alias="X-API-KEY")) -> dict[str, Any]:
+        expected = os.getenv("JARVIS_SECRET", "")
+        if not expected or not x_api_key or not hmac.compare_digest(x_api_key, expected):
+            raise HTTPException(status_code=401, detail="API key inválida o ausente")
+        init_saas_db()
+        init_waiver_db()
+        tables = ("saas_tenants", "saas_users", "saas_bookings", "saas_waivers", "leads", "conversations", "messages")
+        dump: dict[str, Any] = {"exported_at": _now_iso(), "engine": "postgres" if is_postgres() else "sqlite", "tables": {}}
+        with get_conn() as conn:
+            for tbl in tables:
+                rows = conn.execute(f"SELECT * FROM {tbl}").fetchall()
+                dump["tables"][tbl] = [list(r) for r in rows]
+        return dump
+
     return router
